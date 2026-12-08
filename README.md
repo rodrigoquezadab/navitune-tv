@@ -6,7 +6,8 @@ A lightweight [Navidrome](https://www.navidrome.org/) client for **Android TV**,
 entirely with the TV remote. It is a small web app (plain HTML, CSS and JavaScript, no build step)
 plus a tiny Android TV wrapper app.
 
-- Browse all artists in a single horizontal carousel, jump by letter, open albums and play.
+- Browse all artists in a horizontal carousel of 1, 2, 3 or 5 rows (pick what suits your TV),
+  jump by letter, open albums and play.
 - Search artists, albums and songs.
 - Playlists stored in Navidrome: save the current queue as a playlist, add songs or whole albums
   to a new or existing playlist, or to the play queue.

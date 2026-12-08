@@ -241,7 +241,37 @@
   // ---------- Screens ----------
   var artistsCache = null;
 
-  // Every artist in a single carousel (left/right); the letters jump inside it.
+  // Artists carousel rows: 1, 2, 3 or 5, chosen on the Artists screen and remembered.
+  var ROW_CHOICES = [1, 2, 3, 5];
+  var rows = +localStorage.getItem('artistRows') || 3;
+
+  // Sizes the cards so the chosen number of rows fills the visible height.
+  function fitCarousel() {
+    var c = view.querySelector('.carousel');
+    if (!c) return;
+    // With several rows: smaller title, letters on one tight line and one-line names.
+    view.querySelectorAll('.view-title, .letters').forEach(function (e) { e.classList.toggle('tight', rows > 1); });
+    c.classList.toggle('compact', rows > 1);
+    var rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    var gap = (rows > 1 ? 0.5 : 1.2) * rem;
+    c.style.setProperty('--rows', rows);
+    c.style.setProperty('--gap', gap + 'px');
+    var player = $('#player');
+    var bottom = player.hidden ? 0 : player.getBoundingClientRect().height;
+    var cs = getComputedStyle(c);
+    var pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    var avail = window.innerHeight - (c.getBoundingClientRect().top + window.scrollY) - bottom - pad - 0.4 * rem;
+    // Measure what a card adds below its image (text and padding) at a trial size, then fit.
+    c.style.setProperty('--card', 8 * rem + 'px');
+    var card = c.querySelector('.card');
+    var extra = card ? card.getBoundingClientRect().height / (card.getBoundingClientRect().width / card.offsetWidth || 1) - 8 * rem + 0.3 * rem : 2 * rem;
+    var size = Math.floor((avail - gap * (rows - 1)) / rows - extra);
+    size = Math.max(rem, Math.min(13 * rem, size));
+    c.style.setProperty('--card', size + 'px');
+  }
+  window.addEventListener('resize', fitCarousel);
+
+  // Every artist in one horizontal carousel (left/right) of 1 to 5 rows; the letters jump inside it.
   function artistsScreen() {
     var draw = function (indexes) {
       var letters = indexes.map(function (g) {
@@ -251,16 +281,32 @@
       var cards = indexes.map(function (g) {
         total += g.artist.length;
         return g.artist.map(function (a, i) {
-          return '<a class="card round" href="#/artist/' + encodeURIComponent(a.id) + '" data-k="ar-' + esc(a.id) + '"' +
+          return '<a class="card" href="#/artist/' + encodeURIComponent(a.id) + '" data-k="ar-' + esc(a.id) + '"' +
             (i === 0 ? ' data-letter="' + esc(g.name) + '"' : '') + '>' +
             img(cover(a.coverArt || a.id, 300), '') +
-            '<span class="name">' + esc(a.name) + '</span>' +
-            '<span class="detail">' + esc(T.albums(a.albumCount || 0)) + '</span></a>';
+            '<span class="name">' + esc(a.name) + '</span></a>';
         }).join('');
       }).join('');
-      view.innerHTML = '<div class="view-title"><h1>' + esc(T.artists) + '</h1><span class="detail">' + total + '</span></div>' +
+      view.innerHTML = '<div class="view-title"><h1>' + esc(T.artists) + '</h1><span class="detail">' + total + '</span>' +
+        '<div class="rows" role="group" aria-label="' + esc(T.rows) + '"><span class="detail">' + esc(T.rows) + '</span>' +
+        ROW_CHOICES.map(function (n) {
+          return '<button type="button" data-rows="' + n + '" data-k="rows-' + n + '"' + (n === rows ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + '>' + n + '</button>';
+        }).join('') + '</div></div>' +
         '<nav class="letters" aria-label="' + esc(T.jumpToLetter) + '">' + letters + '</nav>' +
         '<div class="carousel">' + cards + '</div>';
+      view.querySelectorAll('[data-rows]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          rows = +b.dataset.rows;
+          localStorage.setItem('artistRows', rows);
+          view.querySelectorAll('[data-rows]').forEach(function (x) {
+            var on = x === b;
+            x.classList.toggle('active', on);
+            x.setAttribute('aria-pressed', on);
+          });
+          fitCarousel();
+        });
+      });
+      fitCarousel();
       view.querySelectorAll('.letter').forEach(function (l) {
         l.addEventListener('click', function (ev) {
           ev.preventDefault();
@@ -678,6 +724,7 @@
     if (!c) { player.hidden = true; document.body.classList.remove('with-player'); return; }
     player.hidden = false;
     document.body.classList.add('with-player');
+    fitCarousel();
     $('#pl-cover').src = cover(c.coverArt || c.albumId, 120);
     $('#pl-title').textContent = c.title;
     $('#pl-artist').textContent = c.artist + (c.album ? ' — ' + c.album : '');
