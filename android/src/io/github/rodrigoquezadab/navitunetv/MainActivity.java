@@ -9,6 +9,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.Log;
 import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.View;
@@ -170,13 +171,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    Intent i = voiceIntent();
-                    if (i == null) return;
-                    try {
-                        startActivityForResult(i, VOICE_REQUEST);
-                    } catch (ActivityNotFoundException e) {
-                        // no recognizer after all: nothing to do
-                    }
+                    startVoiceSearch();
                 }
             });
         }
@@ -221,15 +216,54 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        Log.i("Navitune", "voice result " + request + " " + result + " " + (data == null ? "no data" : String.valueOf(data.getExtras())));
         if (request != VOICE_REQUEST) return;
         // Always answer (null when nothing was recognized) so the web app can resume the music.
         ArrayList<String> heard = result == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
-        String text = heard == null || heard.isEmpty() ? "null" : JSONObject.quote(heard.get(0));
-        web.evaluateJavascript("window.onVoiceResult && window.onVoiceResult(" + text + ")", null);
+        final String text = heard == null || heard.isEmpty() ? "null" : JSONObject.quote(heard.get(0));
+        // Deliver it once this activity is back in front, so the WebView is running again.
+        web.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                web.evaluateJavascript("window.onVoiceResult ? (window.onVoiceResult(" + text + "), 'ok') : 'missing'",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String r) {
+                            Log.i("Navitune", "voice delivered " + text + " -> " + r);
+                        }
+                    });
+            }
+        }, 300);
+    }
+
+    /** Starts voice search inside the app (the 🎤 button, or the remote's search/mic key). */
+    private void startVoiceSearch() {
+        Intent i = voiceIntent();
+        if (i == null) return;
+        web.evaluateJavascript("window.beforeVoice && window.beforeVoice()", null);
+        try {
+            startActivityForResult(i, VOICE_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            // no recognizer after all: nothing to do
+        }
+    }
+
+    /** The search key when nobody handled it: search inside the app instead of the system search. */
+    @Override
+    public boolean onSearchRequested() {
+        if (onSetup) return super.onSearchRequested();
+        startVoiceSearch();
+        return true;
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
+        // The remote's search / mic key: voice search inside the app (when Android lets the app have it).
+        int k = ev.getKeyCode();
+        if (!onSetup && (k == KeyEvent.KEYCODE_SEARCH || k == KeyEvent.KEYCODE_VOICE_ASSIST)) {
+            if (ev.getAction() == KeyEvent.ACTION_UP) startVoiceSearch();
+            return true;
+        }
         // Back: the web app decides (closes a dialog, leaves a field or returns to the previous screen);
         // when there is nothing to undo the app goes to the background without stopping the music.
         if (ev.getKeyCode() == KeyEvent.KEYCODE_BACK) {

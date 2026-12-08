@@ -10,7 +10,9 @@ plus a tiny Android TV wrapper app.
   jump by letter, open albums and play.
 - Browse by genre (most albums first) and shuffle a whole genre.
 - Search artists, albums and songs, by typing or by voice (🎤 uses the TV's own speech
-  recognizer, the same as the remote's mic; music pauses while listening and resumes after).
+  recognizer; music pauses while listening and resumes after). Results also suggest artists
+  with similar names, so a misheard “agua” still finds “Aqua”. Remotes whose search key reaches
+  the app start the voice search too; mic buttons wired straight to the Assistant can't be used.
 - Playlists stored in Navidrome: save the current queue as a playlist, add songs or whole albums
   to a new or existing playlist, or to the play queue.
 - Fixed player bar with previous / play-pause / next, add-to-playlist and a seek mode

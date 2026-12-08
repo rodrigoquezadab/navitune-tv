@@ -460,11 +460,57 @@
     }).catch(error);
   }
 
+  // ---------- Similar names (voice recognition and typos: "agua" finds "Aqua") ----------
+  function allArtists() {
+    if (artistsCache) return Promise.resolve(artistsCache);
+    return api('getArtists').then(function (r) {
+      artistsCache = (r.artists && r.artists.index) || [];
+      return artistsCache;
+    });
+  }
+  var ACCENTS = new RegExp('[' + String.fromCharCode(0x300) + '-' + String.fromCharCode(0x36f) + ']', 'g');   // combining accents left by NFD
+  function plain(s) {
+    return String(s || '').normalize('NFD').replace(ACCENTS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function distance(a, b) {
+    var prev = [], cur, i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // Artists whose name (or one of its words) is one or two letters away from the query.
+  function similarArtists(query, indexes) {
+    var qn = plain(query);
+    if (qn.length < 3) return [];
+    var limit = qn.length <= 5 ? 1 : 2;
+    var out = [];
+    indexes.forEach(function (g) {
+      g.artist.forEach(function (a) {
+        var n = plain(a.name);
+        var parts = [n, n.replace(/ /g, '')].concat(n.split(' '));
+        var best = Infinity;
+        parts.forEach(function (p) {
+          if (p && Math.abs(p.length - qn.length) <= limit) best = Math.min(best, distance(qn, p));
+        });
+        if (best <= limit) out.push({ a: a, d: best });
+      });
+    });
+    out.sort(function (x, y) { return x.d - y.d || String(x.a.name).localeCompare(y.a.name); });
+    return out.slice(0, 8).map(function (x) { return x.a; });
+  }
+
   var lastQuery = '';
   // Voice search through the Android TV app's speech recognizer.
   var canVoice = !!(tvApp && tvApp.canVoiceSearch && tvApp.canVoiceSearch());
   // The recognizer takes the audio focus and pauses the music: it resumes when it's done.
   var playBeforeVoice = false;
+  window.beforeVoice = function () { playBeforeVoice = !audio.paused; };
   window.onVoiceResult = function (text) {
     if (playBeforeVoice && audio.paused) audio.play().catch(function () {});
     playBeforeVoice = false;
@@ -487,15 +533,22 @@
       lastQuery = q.value;
       var res = $('#results');
       if (!text) { res.innerHTML = ''; return; }
-      api('search3', { query: text, artistCount: 24, albumCount: 24, songCount: 40 }).then(function (r) {
+      Promise.all([api('search3', { query: text, artistCount: 24, albumCount: 24, songCount: 40 }), allArtists()]).then(function (rs) {
         if (q.value.trim() !== text) return;
-        var s = r.searchResult3 || {};
+        var s = rs[0].searchResult3 || {};
         var ar = s.artist || [], al = s.album || [], so = s.song || [];
+        var found = {};
+        ar.forEach(function (a) { found[a.id] = 1; });
+        var near = similarArtists(text, rs[1]).filter(function (a) { return !found[a.id]; });
+        var artistGrid = function (list) {
+          return '<div class="grid">' + list.map(function (a) {
+            return '<a class="card round" href="#/artist/' + encodeURIComponent(a.id) + '" data-k="ar-' + esc(a.id) + '">' +
+              img(cover(a.coverArt || a.id, 300), '') + '<span class="name">' + esc(a.name) + '</span></a>';
+          }).join('') + '</div>';
+        };
         var html = '';
-        if (ar.length) html += '<h2>' + esc(T.artists) + '</h2><div class="grid">' + ar.map(function (a) {
-          return '<a class="card round" href="#/artist/' + encodeURIComponent(a.id) + '" data-k="ar-' + esc(a.id) + '">' +
-            img(cover(a.coverArt || a.id, 300), '') + '<span class="name">' + esc(a.name) + '</span></a>';
-        }).join('') + '</div>';
+        if (ar.length) html += '<h2>' + esc(T.artists) + '</h2>' + artistGrid(ar);
+        if (near.length) html += '<h2>' + esc(T.similarArtists) + '</h2>' + artistGrid(near);
         if (al.length) html += '<h2>' + esc(T.searchAlbums) + '</h2><div class="grid">' + al.map(function (d) {
           return '<a class="card" href="#/album/' + encodeURIComponent(d.id) + '" data-k="al-' + esc(d.id) + '">' +
             img(cover(d.coverArt || d.id, 300), '') + '<span class="name">' + esc(d.name) + '</span>' +
@@ -510,7 +563,7 @@
       }).catch(error);
     };
     q.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(run, 400); });
-    if (canVoice) $('#b-voice').addEventListener('click', function () { playBeforeVoice = !audio.paused; tvApp.voiceSearch(); });
+    if (canVoice) $('#b-voice').addEventListener('click', function () { tvApp.voiceSearch(); });
     $('#f-search').addEventListener('submit', function (ev) {
       ev.preventDefault();
       clearTimeout(timer);
