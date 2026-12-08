@@ -103,6 +103,13 @@ button, .button { cursor: pointer; }
 .letters.tight::-webkit-scrollbar { display: none; }
 .letters.tight .letter { min-width: 1.8rem; padding: 0.2rem 0.35rem; font-size: 0.85em; flex: none; }
 
+/* Genres list */
+.chips { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.6rem; }
+.chip { padding: 0.5rem 0.9rem; border-radius: 999px; background: var(--panel); font-weight: 600; }
+.chip .detail { font-weight: 400; }
+.chip:focus { background: var(--panel-2); }
+@media (hover: hover) { .chip:hover { background: var(--panel-2); } }
+
 /* Rows selector on the Artists screen */
 .rows { display: flex; align-items: center; gap: 0.3rem; margin-left: auto; }
 .rows .detail { margin-right: 0.3rem; }

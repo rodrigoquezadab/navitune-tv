@@ -404,6 +404,53 @@
     }).catch(error);
   }
 
+  // ---------- Genres ----------
+  // All genres, the ones with most albums first.
+  function genresScreen() {
+    loading();
+    api('getGenres').then(function (r) {
+      var gs = ((r.genres && r.genres.genre) || []).filter(function (g) { return g.albumCount > 0; });
+      gs.sort(function (a, b) { return b.albumCount - a.albumCount || String(a.value).localeCompare(b.value); });
+      view.innerHTML = '<div class="view-title"><h1>' + esc(T.genres) + '</h1><span class="detail">' + gs.length + '</span></div>' +
+        (gs.length ? '<div class="chips">' + gs.map(function (g, i) {
+          return '<a class="chip" href="#/genre/' + encodeURIComponent(g.value) + '" data-k="g-' + esc(g.value) + '"' + (i === 0 ? ' data-start' : '') + '>' +
+            esc(g.value) + '<span class="detail"> ' + g.albumCount + '</span></a>';
+        }).join('') + '</div>'
+          : '<p class="notice">' + esc(T.noGenres) + '</p>');
+      restore();
+    }).catch(error);
+  }
+
+  // Albums of a genre (fetched in pages of 500) and random songs of it.
+  function genreScreen(name) {
+    loading();
+    var albums = [];
+    var page = function (offset) {
+      return api('getAlbumList2', { type: 'byGenre', genre: name, size: 500, offset: offset }).then(function (r) {
+        var list = (r.albumList2 && r.albumList2.album) || [];
+        albums = albums.concat(list);
+        return list.length === 500 ? page(offset + 500) : albums;
+      });
+    };
+    page(0).then(function () {
+      albums.sort(function (x, y) { return String(x.artist).localeCompare(y.artist) || (x.year || 0) - (y.year || 0); });
+      view.innerHTML = '<div class="view-title"><h1>' + esc(name) + '</h1><span class="detail">' + esc(T.genre) + ' · ' + esc(T.albums(albums.length)) + '</span></div>' +
+        '<div class="actions"><button type="button" data-k="shuffle" data-start id="b-shuffle">' + esc(T.shuffle) + '</button></div>' +
+        '<div class="grid">' + albums.map(function (d) {
+          return '<a class="card" href="#/album/' + encodeURIComponent(d.id) + '" data-k="al-' + esc(d.id) + '">' +
+            img(cover(d.coverArt || d.id, 300), '') + '<span class="name">' + esc(d.name) + '</span>' +
+            '<span class="detail">' + esc(d.artist) + '</span></a>';
+        }).join('') + '</div>';
+      $('#b-shuffle').addEventListener('click', function () {
+        api('getSongsByGenre', { genre: name, count: 500 }).then(function (r) {
+          var songs = (r.songsByGenre && r.songsByGenre.song) || [];
+          if (songs.length) play(shuffle(songs), 0);
+        }).catch(error);
+      });
+      restore();
+    }).catch(error);
+  }
+
   var lastQuery = '';
   function searchScreen() {
     view.innerHTML = '<div class="view-title"><h1>' + esc(T.search) + '</h1></div>' +
@@ -618,6 +665,7 @@
     var name = parts[0] || 'artists';
     document.querySelectorAll('#menu a').forEach(function (a) {
       a.classList.toggle('active', a.dataset.route === name || (name === 'artist' || name === 'album') && a.dataset.route === 'artists' ||
+        name === 'genre' && a.dataset.route === 'genres' ||
         name === 'playlist' && a.dataset.route === 'playlists');
     });
     if (!dialog.hidden) { dialog.hidden = true; focusBefore = null; }
@@ -626,6 +674,8 @@
     else if (name === 'playlist') playlistScreen(decodeURIComponent(parts[1] || ''));
     else if (name === 'album') albumScreen(decodeURIComponent(parts[1] || ''));
     else if (name === 'search') searchScreen();
+    else if (name === 'genres') genresScreen();
+    else if (name === 'genre') genreScreen(decodeURIComponent(parts[1] || ''));
     else if (name === 'now-playing') nowPlayingScreen();
     else artistsScreen();
   }
