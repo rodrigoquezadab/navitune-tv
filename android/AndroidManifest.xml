@@ -2,12 +2,19 @@
 <!-- Android TV app that opens the Navitune TV web app full screen. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.rodrigoquezadab.navitunetv"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="2"
+    android:versionName="1.1.0">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Voice search: lets the app find the system speech recognizer (Android 11+ package visibility). -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
 
     <!-- Android TV: no touch screen required, shows up in the TV launcher. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

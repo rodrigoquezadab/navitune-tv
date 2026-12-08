@@ -1,9 +1,15 @@
 package io.github.rodrigoquezadab.navitunetv;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -15,6 +21,10 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -26,6 +36,7 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "navitune";
     private static final String KEY_SERVER = "server";
+    private static final int VOICE_REQUEST = 1;
 
     private WebView web;
     private SharedPreferences prefs;
@@ -147,6 +158,29 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** True when the TV has a speech recognizer (on Android TV, the same one as the remote's mic). */
+        @JavascriptInterface
+        public boolean canVoiceSearch() {
+            return voiceIntent() != null;
+        }
+
+        /** Opens the system voice input; the text (or null) goes back to window.onVoiceResult(text). */
+        @JavascriptInterface
+        public void voiceSearch() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    Intent i = voiceIntent();
+                    if (i == null) return;
+                    try {
+                        startActivityForResult(i, VOICE_REQUEST);
+                    } catch (ActivityNotFoundException e) {
+                        // no recognizer after all: nothing to do
+                    }
+                }
+            });
+        }
+
         /** Keeps the screen on (no screensaver) only while music is playing. */
         @JavascriptInterface
         public void setPlaying(final boolean playing) {
@@ -158,6 +192,40 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /**
+     * Speech recognition intent, aimed at the system's default recognizer when possible
+     * (on Android TV several apps answer it and Android would otherwise show a chooser).
+     */
+    private Intent voiceIntent() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, tr("Say an artist, album or song", "Di un artista, disco o canción"));
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        List<ResolveInfo> found = getPackageManager().queryIntentActivities(i, 0);
+        if (found.isEmpty()) return null;
+        ResolveInfo pick = found.get(0);
+        ComponentName def = ComponentName.unflattenFromString(
+            String.valueOf(Settings.Secure.getString(getContentResolver(), "voice_recognition_service")));
+        if (def != null) {
+            for (ResolveInfo r : found) {
+                if (r.activityInfo.packageName.equals(def.getPackageName())) { pick = r; break; }
+            }
+        }
+        i.setClassName(pick.activityInfo.packageName, pick.activityInfo.name);
+        return i;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != VOICE_REQUEST) return;
+        // Always answer (null when nothing was recognized) so the web app can resume the music.
+        ArrayList<String> heard = result == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        String text = heard == null || heard.isEmpty() ? "null" : JSONObject.quote(heard.get(0));
+        web.evaluateJavascript("window.onVoiceResult && window.onVoiceResult(" + text + ")", null);
     }
 
     @Override

@@ -9,7 +9,8 @@ plus a tiny Android TV wrapper app.
 - Browse all artists in a horizontal carousel of 1, 2, 3 or 5 rows (pick what suits your TV),
   jump by letter, open albums and play.
 - Browse by genre (most albums first) and shuffle a whole genre.
-- Search artists, albums and songs.
+- Search artists, albums and songs, by typing or by voice (🎤 uses the TV's own speech
+  recognizer, the same as the remote's mic; music pauses while listening and resumes after).
 - Playlists stored in Navidrome: save the current queue as a playlist, add songs or whole albums
   to a new or existing playlist, or to the play queue.
 - Fixed player bar with previous / play-pause / next, add-to-playlist and a seek mode

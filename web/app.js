@@ -159,11 +159,20 @@
     var inText = cur && cur.tagName === 'INPUT' && cur.type !== 'checkbox';
     if (!dialog.hidden) { closeDialog(); return true; }
     if (cur && cur.classList.contains('seeking')) { cur.classList.remove('seeking'); return true; }
-    if (inText) { cur.blur(); focusInitial(); return true; }
+    if (inText) { leaveField(cur); return true; }
     if (location.hash && location.hash !== '#/artists' && location.hash !== '#/') { history.back(); return true; }
     return false;
   }
   window.goBack = goBack;
+
+  // Leaves a text field (closing the on-screen keyboard) and moves focus to the next control,
+  // never back to a text field: re-focusing it would open the keyboard again in a loop.
+  function leaveField(field) {
+    var list = focusables().filter(function (e) { return e.tagName !== 'INPUT'; });
+    var next = list.filter(function (e) { return field.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING; })[0];
+    field.blur();
+    focus(next || list[0] || null);
+  }
 
   var KEYS = {
     ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
@@ -452,10 +461,24 @@
   }
 
   var lastQuery = '';
+  // Voice search through the Android TV app's speech recognizer.
+  var canVoice = !!(tvApp && tvApp.canVoiceSearch && tvApp.canVoiceSearch());
+  // The recognizer takes the audio focus and pauses the music: it resumes when it's done.
+  var playBeforeVoice = false;
+  window.onVoiceResult = function (text) {
+    if (playBeforeVoice && audio.paused) audio.play().catch(function () {});
+    playBeforeVoice = false;
+    if (!text) return;
+    lastQuery = text;
+    if (location.hash !== '#/search') { location.hash = '#/search'; return; }
+    $('#q').value = text;
+    $('#f-search').requestSubmit();
+  };
   function searchScreen() {
     view.innerHTML = '<div class="view-title"><h1>' + esc(T.search) + '</h1></div>' +
       '<form id="f-search" class="search" role="search">' +
       '<input id="q" type="search" data-k="q" data-start placeholder="' + esc(T.searchPlaceholder) + '" autocomplete="off" value="' + esc(lastQuery) + '">' +
+      (canVoice ? '<button type="button" id="b-voice" data-k="voice" aria-label="' + esc(T.voiceSearch) + '" title="' + esc(T.voiceSearch) + '">🎤</button>' : '') +
       '<button type="submit" data-k="go">' + esc(T.search) + '</button></form><div id="results"></div>';
     var q = $('#q');
     var timer;
@@ -487,6 +510,7 @@
       }).catch(error);
     };
     q.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(run, 400); });
+    if (canVoice) $('#b-voice').addEventListener('click', function () { playBeforeVoice = !audio.paused; tvApp.voiceSearch(); });
     $('#f-search').addEventListener('submit', function (ev) {
       ev.preventDefault();
       clearTimeout(timer);
