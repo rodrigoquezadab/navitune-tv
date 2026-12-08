@@ -1,0 +1,23 @@
+# Example: Navidrome plus the Navitune TV web app.
+# If you already run Navidrome, keep only the "navitune" service, put it on the same
+# Docker network as Navidrome (or edit the address in nginx.conf).
+services:
+  navidrome:
+    image: deluan/navidrome:latest
+    restart: unless-stopped
+    ports:
+      - "4533:4533"
+    volumes:
+      - ./navidrome-data:/data
+      - /path/to/your/music:/music:ro
+
+  navitune:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "9190:80"          # open http://<server-ip>:9190 on the TV or any browser
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - navidrome

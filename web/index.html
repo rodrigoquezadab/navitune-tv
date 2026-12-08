@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111318">
+  <title>Navitune TV</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header id="header">
+    <a id="logo" href="/" data-i18n-title="reload">
+      <span class="logo-icon" aria-hidden="true">♪</span>
+      <span class="logo-name">Navitune</span>
+    </a>
+    <nav id="menu" hidden>
+      <a href="#/artists" data-route="artists" data-i18n="artists"></a>
+      <a href="#/search" data-route="search" data-i18n="search"></a>
+      <a href="#/playlists" data-route="playlists" data-i18n="playlists"></a>
+      <a href="#/now-playing" data-route="now-playing" data-i18n="nowPlaying"></a>
+      <button type="button" id="sign-out" data-i18n="signOut"></button>
+    </nav>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <!-- Right-hand column: reachable with Right from any row; Down or OK jumps to the player controls. -->
+  <nav id="side" data-i18n-label="controlsShortcut">
+    <button type="button" id="to-controls" data-i18n-label="goToControls">
+      <span class="side-text" data-i18n="controls"></span><span aria-hidden="true">▼</span>
+    </button>
+  </nav>
+
+  <footer id="player" hidden>
+    <a id="pl-info" href="#/now-playing">
+      <img id="pl-cover" alt="">
+      <span class="pl-texts">
+        <span id="pl-title"></span>
+        <span id="pl-artist"></span>
+      </span>
+    </a>
+    <div class="pl-controls">
+      <button type="button" id="pl-prev" data-i18n-label="previous">⏮</button>
+      <button type="button" id="pl-toggle" data-i18n-label="playPause">▶</button>
+      <button type="button" id="pl-next" data-i18n-label="next">⏭</button>
+      <button type="button" id="pl-add" data-i18n-label="addCurrent">＋</button>
+    </div>
+    <div id="pl-seek" tabindex="0" role="slider" data-i18n-label="seekLabel" data-i18n-hint="seekHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <span id="pl-time">0:00</span>
+      <span class="bar"><span id="pl-progress"></span></span>
+      <span id="pl-duration">0:00</span>
+    </div>
+  </footer>
+
+  <div id="dialog" hidden><div class="box" role="dialog" aria-modal="true"></div></div>
+  <div id="toast" role="status" hidden></div>
+
+  <audio id="audio" preload="auto"></audio>
+  <script src="i18n.js"></script>
+  <script src="md5.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
