@@ -229,9 +229,9 @@ input { background: var(--panel); border: 1px solid #2d3340; }
 .bar { flex: 1; height: 0.35rem; background: var(--panel-2); border-radius: 1rem; overflow: hidden; }
 #pl-progress { display: block; height: 100%; width: 0; background: var(--accent); }
 /* Seek mode (OK on the bar): thicker bar and a hint on how to use it */
-#pl-seek.seeking { background: var(--panel-2); color: var(--text); }
-#pl-seek.seeking .bar { height: 0.7rem; }
-#pl-seek.seeking::after { content: attr(data-hint); font-size: 0.75rem; color: var(--accent); white-space: nowrap; }
+#pl-seek:focus { background: var(--panel-2); color: var(--text); }
+#pl-seek:focus .bar { height: 0.7rem; }
+#pl-seek:focus::after { content: attr(data-hint); font-size: 0.75rem; color: var(--accent); white-space: nowrap; }
 
 /* Right-hand column with the shortcut to the controls; only while the player is shown */
 #side { display: none; }

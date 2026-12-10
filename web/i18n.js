@@ -18,8 +18,8 @@
     playPause: 'Play or pause',
     next: 'Next',
     addCurrent: 'Add this song to a playlist',
-    seekLabel: 'Position (OK, then left/right skips 10 s)',
-    seekHint: '◀ ▶ 10 s · OK to exit',
+    seekLabel: 'Position (left/right skips 10 s)',
+    seekHint: '◀ ▶ 10 s',
 
     loading: 'Loading…',
     serverError: 'Server error',
@@ -108,8 +108,8 @@
     playPause: 'Reproducir o pausar',
     next: 'Siguiente',
     addCurrent: 'Agregar esta canción a una playlist',
-    seekLabel: 'Posición (OK y luego izquierda/derecha adelanta o retrocede 10 s)',
-    seekHint: '◀ ▶ 10 s · OK para salir',
+    seekLabel: 'Posición (izquierda/derecha adelanta o retrocede 10 s)',
+    seekHint: '◀ ▶ 10 s',
 
     loading: 'Cargando…',
     serverError: 'Error del servidor',

@@ -167,7 +167,6 @@
     // instead of closing the dialog and losing what was typed.
     if (inText) { leaveField(cur); return true; }
     if (!dialog.hidden) { closeDialog(); return true; }
-    if (cur && cur.classList.contains('seeking')) { cur.classList.remove('seeking'); return true; }
     if (location.hash && location.hash !== '#/artists' && location.hash !== '#/') {
       // Previous screen; if there is none (the app was just opened or reloaded here), go one level up
       // replacing this screen, so Back never bounces between two screens.
@@ -231,12 +230,6 @@
       return;
     }
 
-    if (cur && cur.id === 'pl-seek' && ev.key === 'Enter') {
-      cur.classList.toggle('seeking');
-      ev.preventDefault();
-      return;
-    }
-
     var dir = KEYS[ev.key];
     if (!dir) return;
 
@@ -250,15 +243,11 @@
       }
     }
 
-    // Seek bar: OK enters "seek" mode, where left/right skip ±10 s;
-    // outside that mode the arrows move between controls like everywhere else.
-    if (cur && cur.id === 'pl-seek' && cur.classList.contains('seeking')) {
-      if (dir === 'left' || dir === 'right') {
-        if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 1, audio.currentTime + (dir === 'right' ? 10 : -10)));
-        ev.preventDefault();
-        return;
-      }
-      cur.classList.remove('seeking');
+    // Seek bar: left/right skip ±10 s as soon as it has the focus; up/down leave it.
+    if (cur && cur.id === 'pl-seek' && (dir === 'left' || dir === 'right')) {
+      if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 1, audio.currentTime + (dir === 'right' ? 10 : -10)));
+      ev.preventDefault();
+      return;
     }
     // In a text field, left/right move the caret except at either end.
     if (inText && (dir === 'left' || dir === 'right')) {
@@ -1317,7 +1306,6 @@
     if (c) addTo([c], T.quote(c.title), false);
   });
   $('#pl-lyrics').addEventListener('click', function () { location.hash = '#/lyrics'; });
-  $('#pl-seek').addEventListener('blur', function () { this.classList.remove('seeking'); });
   $('#pl-seek').addEventListener('click', function (ev) {
     var b = this.querySelector('.bar').getBoundingClientRect();
     if (audio.duration && ev.clientX >= b.left && ev.clientX <= b.right) {

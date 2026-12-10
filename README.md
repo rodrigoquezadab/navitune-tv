@@ -15,7 +15,7 @@ plus a tiny Android TV wrapper app.
   the app start the voice search too; mic buttons wired straight to the Assistant can't be used.
 - Playlists stored in Navidrome: save the current queue as a playlist, add songs or whole albums
   to a new or existing playlist, or to the play queue.
-- Fixed player bar with previous / play-pause / next, add-to-playlist and a seek mode
+- Fixed player bar with previous / play-pause / next, add-to-playlist and a seek bar
   (OK on the bar, then ◀ ▶ skips 10 s).
 - Remote friendly: spatial navigation with the arrows, Back closes dialogs and returns to the
   previous screen, media keys work, and a right-hand column takes you to the player controls.
@@ -102,7 +102,7 @@ Works on Linux, macOS and Windows (Git Bash).
 | OK | Open / play / press |
 | Back | Close a dialog, leave a text field, go to the previous screen; on the home screen the app goes to the background and the music keeps playing |
 | ＋ next to a song | Add to the play queue or a playlist |
-| OK on the progress bar | Seek mode: ◀ ▶ skip 10 s, OK again to leave |
+| ◀ ▶ on the progress bar | Skip back / forward 10 s |
 | Media keys | Play/pause, next, previous |
 
 ## Notes
