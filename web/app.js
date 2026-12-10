@@ -154,16 +154,50 @@
 
   // Back (Escape, Backspace or the remote's Back key; the Android app calls window.goBack()).
   // Returns false when there is nothing to undo, so the app can go to the background.
+  var lastBack = 0;
   function goBack() {
+    // On the TV one press of Back can arrive twice (the Android app and the page's own keydown,
+    // e.g. right after the keyboard closes): the second one would close the dialog being typed in.
+    var now = Date.now();
+    if (now - lastBack < 400) return true;
+    lastBack = now;
     var cur = document.activeElement;
     var inText = cur && cur.tagName === 'INPUT' && cur.type !== 'checkbox';
+    // A text field first (also inside a dialog): Back leaves it for the next button (e.g. "Save")
+    // instead of closing the dialog and losing what was typed.
+    if (inText) { leaveField(cur); return true; }
     if (!dialog.hidden) { closeDialog(); return true; }
     if (cur && cur.classList.contains('seeking')) { cur.classList.remove('seeking'); return true; }
-    if (inText) { leaveField(cur); return true; }
-    if (location.hash && location.hash !== '#/artists' && location.hash !== '#/') { history.back(); return true; }
+    if (location.hash && location.hash !== '#/artists' && location.hash !== '#/') {
+      // Previous screen; if there is none (the app was just opened or reloaded here), go one level up
+      // replacing this screen, so Back never bounces between two screens.
+      if (trail.length > 1) history.back();
+      else { replacing = true; location.replace(parentOf(location.hash)); }
+      return true;
+    }
     return false;
   }
   window.goBack = goBack;
+
+  // Screens visited in this page, to know whether there is a previous one to go back to.
+  var trail = [location.hash];
+  var replacing = false;
+  function trackTrail() {
+    var h = location.hash;
+    if (replacing) { trail[trail.length - 1] = h; replacing = false; }
+    else if (trail.length > 1 && trail[trail.length - 2] === h) trail.pop();
+    else trail.push(h);
+  }
+
+  // One level up: album -> its artist, artist -> Artists, playlist -> Playlists, genre -> Genres.
+  var albumArtist = {};
+  function parentOf(hash) {
+    var parts = hash.replace(/^#\/?/, '').split('/');
+    if (parts[0] === 'album' && albumArtist[parts[1]]) return '#/artist/' + encodeURIComponent(albumArtist[parts[1]]);
+    if (parts[0] === 'playlist') return '#/playlists';
+    if (parts[0] === 'genre') return '#/genres';
+    return '#/artists';
+  }
 
   // Leaves a text field (closing the on-screen keyboard) and moves focus to the next control,
   // never back to a text field: re-focusing it would open the keyboard again in a loop.
@@ -205,6 +239,16 @@
 
     var dir = KEYS[ev.key];
     if (!dir) return;
+
+    // Unsynced lyrics: Up/Down scroll the text; at either end they move on as usual.
+    if (cur && cur.id === 'lyrics' && (dir === 'up' || dir === 'down')) {
+      var room = dir === 'down' ? cur.scrollHeight - cur.clientHeight - cur.scrollTop : cur.scrollTop;
+      if (room > 2) {
+        cur.scrollBy({ top: (dir === 'down' ? 1 : -1) * cur.clientHeight * 0.6, behavior: 'smooth' });
+        ev.preventDefault();
+        return;
+      }
+    }
 
     // Seek bar: OK enters "seek" mode, where left/right skip ±10 s;
     // outside that mode the arrows move between controls like everywhere else.
@@ -297,6 +341,7 @@
         }).join('');
       }).join('');
       view.innerHTML = '<div class="view-title"><h1>' + esc(T.artists) + '</h1><span class="detail">' + total + '</span>' +
+        '<span class="current"></span>' +
         '<div class="rows" role="group" aria-label="' + esc(T.rows) + '"><span class="detail">' + esc(T.rows) + '</span>' +
         ROW_CHOICES.map(function (n) {
           return '<button type="button" data-rows="' + n + '" data-k="rows-' + n + '"' + (n === rows ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + '>' + n + '</button>';
@@ -316,6 +361,12 @@
         });
       });
       fitCarousel();
+      // The focused artist's full name next to the title (on the cards it can be cut off).
+      var current = view.querySelector('.current');
+      view.querySelector('.carousel').addEventListener('focusin', function (ev) {
+        var card = ev.target.closest('.card');
+        if (card) current.textContent = card.querySelector('.name').textContent;
+      });
       view.querySelectorAll('.letter').forEach(function (l) {
         l.addEventListener('click', function (ev) {
           ev.preventDefault();
@@ -347,17 +398,19 @@
         '<button type="button" data-k="all" data-start id="b-all">' + esc(T.playAll) + '</button>' +
         '<button type="button" data-k="shuffle" id="b-shuffle">' + esc(T.shuffle) + '</button></div></div></div>' +
         '<div class="grid">' + albums.map(albumCard).join('') + '</div>';
-      var loadAll = function (shuffled) {
-        Promise.all(albums.map(function (d) { return api('getAlbum', { id: d.id }); })).then(function (rs) {
-          var songs = [];
-          rs.forEach(function (x) { songs = songs.concat(x.album.song || []); });
-          if (shuffled) shuffle(songs);
-          play(songs, 0);
-        }).catch(error);
-      };
-      $('#b-all').addEventListener('click', function () { loadAll(false); });
-      $('#b-shuffle').addEventListener('click', function () { loadAll(true); });
+      $('#b-all').addEventListener('click', function () { playAlbums(albums, false); });
+      $('#b-shuffle').addEventListener('click', function () { playAlbums(albums, true); });
       restore();
+    }).catch(error);
+  }
+
+  // Plays every song of the given albums, in order or shuffled.
+  function playAlbums(albums, shuffled) {
+    return Promise.all(albums.map(function (d) { return api('getAlbum', { id: d.id }); })).then(function (rs) {
+      var songs = [];
+      rs.forEach(function (x) { songs = songs.concat(x.album.song || []); });
+      if (shuffled) shuffle(songs);
+      play(songs, 0);
     }).catch(error);
   }
 
@@ -388,6 +441,7 @@
     loading();
     api('getAlbum', { id: id }).then(function (r) {
       var d = r.album;
+      albumArtist[encodeURIComponent(id)] = d.artistId;
       var songs = d.song || [];
       var multiDisc = songs.some(function (c) { return (c.discNumber || 1) > 1; });
       var total = songs.reduce(function (s, c) { return s + (c.duration || 0); }, 0);
@@ -511,10 +565,13 @@
   // The recognizer takes the audio focus and pauses the music: it resumes when it's done.
   var playBeforeVoice = false;
   window.beforeVoice = function () { playBeforeVoice = !audio.paused; };
+  window.onVoiceListening = function () { toast(T.listening); };
+  window.onVoicePartial = function (text) { var q = $('#q'); if (q) q.value = text; };
   window.onVoiceResult = function (text) {
     if (playBeforeVoice && audio.paused) audio.play().catch(function () {});
     playBeforeVoice = false;
-    if (!text) return;
+    if (!text) { toast(T.notHeard); return; }
+    $('#toast').hidden = true;
     lastQuery = text;
     if (location.hash !== '#/search') { location.hash = '#/search'; return; }
     $('#q').value = text;
@@ -597,7 +654,8 @@
       '<p><a class="link" href="#/artist/' + encodeURIComponent(c.artistId) + '" data-k="artist">' + esc(c.artist) + '</a></p>' +
       '<p><a class="link" href="#/album/' + encodeURIComponent(c.albumId) + '" data-k="album">' + esc(c.album) + '</a></p></div></div>' +
       '<h2>' + esc(T.queueTitle(queue.length)) + '</h2>' +
-      '<div class="actions"><button type="button" data-k="save-queue" id="b-save">' + esc(T.saveAsPlaylist) + '</button></div>' +
+      '<div class="actions"><button type="button" data-k="save-queue" id="b-save">' + esc(T.saveAsPlaylist) + '</button>' +
+      '<button type="button" data-k="lyrics" id="b-lyrics">' + esc(T.lyricsBtn) + '</button></div>' +
       '<ol class="tracks">' + queue.map(function (s, i) {
         return '<li><button type="button" class="track" data-i="' + i + '" data-k="q-' + i + '"' + (i === pos ? ' data-start' : '') + '>' +
           '<span class="num">' + (i + 1) + '</span><span class="t">' + esc(s.title) +
@@ -608,8 +666,288 @@
       b.addEventListener('click', function () { playAt(+b.dataset.i); });
     });
     $('#b-save').addEventListener('click', function () { addTo(queue.slice(), T.theQueue(queue.length), false); });
+    $('#b-lyrics').addEventListener('click', function () { location.hash = '#/lyrics'; });
     markCurrent();
     restore();
+  }
+
+  // ---------- Lyrics and karaoke ----------
+  // Lyrics come from Navidrome first (embedded tags or .lrc files, OpenSubsonic getLyricsBySongId);
+  // when it has none, or only unsynced ones, from LRCLIB (lrclib.net, free, no key), which often
+  // has synced lyrics and sometimes word-by-word timing, used by karaoke mode.
+  // Result: { synced: bool, lines: [{ t: seconds, end: seconds|null, text, words: [{ t, text }]|null }] }
+  var lyricsCache = {};
+
+  function navidromeLyrics(c) {
+    return api('getLyricsBySongId', { id: c.id }).then(function (r) {
+      var list = (r.lyricsList && r.lyricsList.structuredLyrics) || [];
+      var pickOne = list.filter(function (l) { return l.synced; })[0] || list[0];
+      if (!pickOne || !(pickOne.line || []).length) return null;
+      var off = (pickOne.offset || 0) / 1000;
+      return {
+        synced: !!pickOne.synced,
+        lines: pickOne.line.map(function (l) { return { t: (l.start || 0) / 1000 - off, end: null, text: l.value || '', words: null }; })
+      };
+    }).catch(function () { return null; });
+  }
+
+  function lrclibLyrics(c) {
+    var q = new URLSearchParams({ artist_name: c.artist || '', track_name: c.title || '' });
+    if (c.album) q.set('album_name', c.album);
+    if (c.duration) q.set('duration', Math.round(c.duration));
+    var get = function (u) { return fetch(u).then(function (r) { return r.ok ? r.json() : null; }); };
+    return get('https://lrclib.net/api/get?' + q).then(function (d) {
+      if (d && (d.syncedLyrics || d.plainLyrics)) return d;
+      // Not an exact match (other album name or length): search and take the closest length.
+      var s = new URLSearchParams({ artist_name: c.artist || '', track_name: c.title || '' });
+      return get('https://lrclib.net/api/search?' + s).then(function (list) {
+        list = (list || []).filter(function (x) { return x.syncedLyrics || x.plainLyrics; });
+        var near = function (x) { return Math.abs((x.duration || 0) - (c.duration || 0)); };
+        list = list.filter(function (x) { return !c.duration || near(x) <= 8; });
+        list.sort(function (a, b) { return (b.syncedLyrics ? 1 : 0) - (a.syncedLyrics ? 1 : 0) || near(a) - near(b); });
+        return list[0] || null;
+      });
+    }).then(function (d) {
+      if (!d) return null;
+      if (d.instrumental) return { synced: false, lines: [{ t: 0, end: null, text: '♪', words: null }] };
+      var words = d.lyricsfile ? parseLyricsFile(d.lyricsfile) : null;
+      if (words && words.length) return { synced: true, lines: words };
+      if (d.syncedLyrics) {
+        var lines = parseLrc(d.syncedLyrics);
+        if (lines.length) return { synced: true, lines: lines };
+      }
+      if (d.plainLyrics) return { synced: false, lines: d.plainLyrics.split('\n').map(function (t) { return { t: 0, end: null, text: t, words: null }; }) };
+      return null;
+    }).catch(function () { return null; });
+  }
+
+  // "[mm:ss.xx] text" lines (several time tags on one line are allowed).
+  function parseLrc(text) {
+    var out = [];
+    text.split(/\r?\n/).forEach(function (row) {
+      var tags = [], m, re = /\[(\d+):(\d+(?:\.\d+)?)\]/g, last = 0;
+      while ((m = re.exec(row))) { tags.push(+m[1] * 60 + +m[2]); last = re.lastIndex; }
+      var t = row.slice(last).trim();
+      tags.forEach(function (s) { out.push({ t: s, end: null, text: t, words: null }); });
+    });
+    return out.sort(function (a, b) { return a.t - b.t; });
+  }
+
+  // LRCLIB's "lyricsfile" (YAML) with word timing: lines: - text, start_ms, end_ms, words: - text, start_ms.
+  function parseLyricsFile(yaml) {
+    var unq = function (v) {
+      v = v.trim();
+      if (v[0] === "'") return v.slice(1, -1).replace(/''/g, "'");
+      if (v[0] === '"') { try { return JSON.parse(v); } catch (e) { return v.slice(1, -1); } }
+      return v;
+    };
+    var lines = [], line = null, word = null, inLines = false, last = null;
+    yaml.split(/\r?\n/).forEach(function (row) {
+      if (/^lines:\s*$/.test(row)) { inLines = true; return; }
+      if (!inLines) return;
+      if (/^\S/.test(row) && !/^- /.test(row)) { inLines = false; return; }
+      var m;
+      if ((m = /^- text:(.*)$/.exec(row))) { line = { t: 0, end: null, text: unq(m[1]), words: [] }; lines.push(line); word = null; last = 'line'; }
+      else if (line && (m = /^ {2}start_ms:\s*(\d+)/.exec(row))) line.t = +m[1] / 1000;
+      else if (line && (m = /^ {2}end_ms:\s*(\d+)/.exec(row))) line.end = +m[1] / 1000;
+      else if (line && (m = /^ {2}- text:(.*)$/.exec(row))) { word = { t: line.t, text: unq(m[1]) }; line.words.push(word); last = 'word'; }
+      else if (word && (m = /^ {4}start_ms:\s*(\d+)/.exec(row))) word.t = +m[1] / 1000;
+      else if (/^\s{3,}\S/.test(row) && last) {
+        // A long value folded onto the next line.
+        if (last === 'word' && word) word.text += ' ' + row.trim(); else if (line) line.text += ' ' + row.trim();
+      }
+    });
+    lines.forEach(function (l) {
+      if (!l.words.length) { l.words = null; return; }
+      // Words keep their trailing space only when quoted; make sure they are separated.
+      l.words.forEach(function (w, i) { if (i < l.words.length - 1 && !/\s$/.test(w.text)) w.text += ' '; });
+    });
+    return lines;
+  }
+
+  function getLyrics(c) {
+    if (lyricsCache[c.id]) return lyricsCache[c.id];
+    var p = navidromeLyrics(c).then(function (nd) {
+      if (nd && nd.synced) return nd;
+      return lrclibLyrics(c).then(function (lr) {
+        if (lr && (lr.synced || !nd)) return lr;
+        return nd || lr;
+      });
+    });
+    p.catch(function () { delete lyricsCache[c.id]; });
+    lyricsCache[c.id] = p;
+    return p;
+  }
+
+  // Index of the line being sung at time t (-1 before the first one).
+  function lineAt(lines, t) {
+    var i = -1;
+    for (var k = 0; k < lines.length; k++) { if (lines[k].t <= t) i = k; else break; }
+    return i;
+  }
+
+  var lyricsTimer = null;
+  function stopLyricsLoop() { if (lyricsTimer) cancelAnimationFrame(lyricsTimer); lyricsTimer = null; }
+  function lyricsLoop(fn) {
+    stopLyricsLoop();
+    var tick = function () { fn(audio.currentTime); lyricsTimer = requestAnimationFrame(tick); };
+    tick();
+  }
+
+  function lyricsScreen() {
+    var c = queue[pos];
+    if (!c) { nowPlayingScreen(); return; }
+    view.innerHTML = '<div class="view-title"><h1>' + esc(T.lyrics) + '</h1>' +
+      '<span class="current">' + esc(c.title) + ' · ' + esc(c.artist) + '</span></div>' +
+      '<div class="actions"><button type="button" id="b-karaoke" data-k="karaoke" data-start disabled>' + esc(T.karaokeBtn) + '</button></div>' +
+      '<div id="lyrics" class="lyrics" data-song="' + esc(c.id) + '"><p class="notice">' + esc(T.lyricsSearching) + '</p></div>';
+    $('#b-karaoke').addEventListener('click', function () { location.hash = '#/karaoke'; });
+    restore();
+    getLyrics(c).then(function (ly) {
+      var box = $('#lyrics');
+      if (!box || box.dataset.song !== c.id) return;
+      if (!ly) { box.innerHTML = '<p class="notice">' + esc(T.noLyrics) + '</p>'; return; }
+      box.innerHTML = (ly.synced ? '' : '<p class="notice">' + esc(T.lyricsNotSynced) + '</p>') +
+        ly.lines.map(function (l, i) { return '<p class="ly" data-i="' + i + '">' + (esc(l.text) || '&nbsp;') + '</p>'; }).join('');
+      // Unsynced lyrics: the box takes the focus so Up/Down scroll it.
+      if (!ly.synced) { box.tabIndex = 0; box.dataset.k = 'lyrics'; box.setAttribute('data-start', ''); $('#b-karaoke').removeAttribute('data-start'); }
+      else $('#b-karaoke').disabled = false;
+      fitLyrics();
+      if (document.activeElement === document.body || !view.contains(document.activeElement)) focusInitial();
+      if (!ly.synced) return;
+      var shown = -2;
+      lyricsLoop(function (t) {
+        var i = lineAt(ly.lines, t);
+        if (i === shown) return;
+        shown = i;
+        box.querySelectorAll('.ly.now').forEach(function (e) { e.classList.remove('now'); });
+        var e = box.querySelector('.ly[data-i="' + i + '"]');
+        if (e) {
+          e.classList.add('now');
+          box.scrollTo({ top: e.offsetTop - box.clientHeight / 2 + e.offsetHeight / 2, behavior: 'smooth' });
+        }
+      });
+    });
+  }
+
+  // The lyrics box fills the space left between the title and the player.
+  function fitLyrics() {
+    var box = $('#lyrics');
+    if (!box) return;
+    var player = $('#player');
+    var bottom = player.hidden ? window.innerHeight : player.getBoundingClientRect().top;
+    box.style.height = Math.max(160, bottom - box.getBoundingClientRect().top - 12) + 'px';
+  }
+  window.addEventListener('resize', fitLyrics);
+
+  // Karaoke: full screen, the line being sung big and filling as it is sung (word by word when
+  // the lyrics have word timing), the previous and next lines dimmed. "Remove voice" cancels
+  // what is in the centre of the stereo mix (usually the lead voice) and keeps the bass.
+  function karaokeScreen() {
+    var c = queue[pos];
+    if (!c) { nowPlayingScreen(); return; }
+    document.body.classList.add('karaoke');
+    view.innerHTML = '<div class="karaoke-view" data-song="' + esc(c.id) + '">' +
+      '<p class="k-song">' + esc(c.title) + ' · ' + esc(c.artist) + '</p>' +
+      '<div class="k-lines"><p class="k-prev"></p><p class="k-now">' + esc(T.lyricsSearching) + '</p><p class="k-next"></p><p class="k-next2"></p></div>' +
+      '<div class="k-bar"><span></span></div>' +
+      '<div class="actions k-actions">' +
+      '<button type="button" id="k-toggle" data-k="k-toggle" data-start>' + (audio.paused ? '▶' : '⏸') + '</button>' +
+      '<button type="button" id="k-voice" data-k="k-voice" aria-pressed="' + voiceOff + '">' + esc(T.removeVoice) + '</button>' +
+      '<button type="button" id="k-exit" data-k="k-exit">' + esc(T.exitKaraoke) + '</button>' +
+      '</div></div>';
+    $('#k-toggle').addEventListener('click', toggle);
+    $('#k-voice').addEventListener('click', function () {
+      setVoiceOff(!voiceOff);
+      this.setAttribute('aria-pressed', voiceOff);
+      toast(voiceOff ? T.voiceRemoved : T.voiceBack);
+    });
+    $('#k-exit').addEventListener('click', function () { goBack(); });
+    restore();
+    var root = view.querySelector('.karaoke-view');
+    getLyrics(c).then(function (ly) {
+      if (!document.body.classList.contains('karaoke') || root.dataset.song !== c.id || !document.contains(root)) return;
+      var now = root.querySelector('.k-now');
+      if (!ly || !ly.synced) { now.textContent = ly ? T.lyricsNotSynced : T.noLyrics; return; }
+      var lines = ly.lines.filter(function (l) { return l.text; });
+      var prev = root.querySelector('.k-prev'), nx = root.querySelector('.k-next'), nx2 = root.querySelector('.k-next2');
+      var bar = root.querySelector('.k-bar span');
+      var shown = -2, spans = [], shownCount = '';
+      var endOf = function (i) {
+        var l = lines[i];
+        var nextT = lines[i + 1] ? lines[i + 1].t : (audio.duration || l.t + 5);
+        // Without an end time, a line lasts until the next one, but no more than ~8 s.
+        return l.end || Math.min(nextT, l.t + Math.max(2, Math.min(8, (nextT - l.t) * 0.9)));
+      };
+      lyricsLoop(function (t) {
+        var d = audio.duration || c.duration || 0;
+        bar.style.width = (d ? Math.min(100, t / d * 100) : 0) + '%';
+        var i = lineAt(lines, t);
+        if (i !== shown) {
+          shown = i;
+          shownCount = '';
+          var l = lines[i];
+          prev.textContent = i > 0 ? lines[i - 1].text : '';
+          if (l) {
+            var parts = l.words || [{ t: l.t, text: l.text }];
+            now.innerHTML = parts.map(function (w) { return '<span class="w">' + esc(w.text) + '</span>'; }).join('');
+            spans = Array.prototype.map.call(now.querySelectorAll('.w'), function (s, k) {
+              return { el: s, t: parts[k].t, end: parts[k + 1] ? parts[k + 1].t : endOf(i) };
+            });
+          } else {
+            now.innerHTML = '<span class="k-wait">' + esc(c.title) + '</span>';
+            spans = [];
+          }
+          nx.textContent = lines[i + 1] ? lines[i + 1].text : '';
+          nx2.textContent = lines[i + 2] ? lines[i + 2].text : '';
+        }
+        spans.forEach(function (s) {
+          var p = t >= s.end ? 100 : t <= s.t ? 0 : (t - s.t) / (s.end - s.t) * 100;
+          s.el.style.setProperty('--p', p.toFixed(1) + '%');
+        });
+        // Countdown before the next line after a long pause (or before the first one).
+        var waiting = lines[i + 1] && (i < 0 || t > endOf(i)) ? lines[i + 1].t - t : 0;
+        root.classList.toggle('k-gap', waiting > 0);
+        var count = waiting > 0 && waiting <= 3.5 ? String(Math.ceil(waiting)) : '';
+        if (count !== shownCount) {
+          shownCount = count;
+          if (count) prev.innerHTML = '<span class="k-count">' + count + '</span>';
+          else prev.textContent = i > 0 ? lines[i - 1].text : '';
+        }
+      });
+    });
+  }
+
+  // Voice reduction with Web Audio: (left − right) cancels what is centred (the lead voice, but also
+  // the bass and kick), so the centre below ~150 Hz is added back. The audio goes through Web Audio
+  // only from the first time this is turned on.
+  var voiceOff = false, voiceGraph = null;
+  function setVoiceOff(on) {
+    voiceOff = on;
+    if (!voiceGraph) {
+      if (!on) return;
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) { voiceOff = false; return; }
+      var ctx = new Ctx();
+      var src = ctx.createMediaElementSource(audio);
+      var split = ctx.createChannelSplitter(2);
+      var side = ctx.createGain();            // L − R
+      var inv = ctx.createGain(); inv.gain.value = -1;
+      var mid = ctx.createGain(); mid.gain.value = 0.5;   // (L + R) / 2, bass only
+      var low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 150;
+      var out = ctx.createGain();
+      out.channelCount = 1; out.channelCountMode = 'explicit';   // same signal on both speakers
+      split.connect(side, 0); split.connect(inv, 1); inv.connect(side);
+      split.connect(mid, 0); split.connect(mid, 1); mid.connect(low);
+      side.connect(out); low.connect(out);
+      out.connect(ctx.destination);
+      voiceGraph = { ctx: ctx, src: src, split: split };
+      audio.addEventListener('play', function () { if (ctx.state === 'suspended') ctx.resume(); });
+    }
+    var g = voiceGraph;
+    g.src.disconnect();
+    g.src.connect(voiceOff ? g.split : g.ctx.destination);
+    if (g.ctx.state === 'suspended') g.ctx.resume();
   }
 
   // ---------- Playlists (stored in Navidrome) ----------
@@ -746,6 +1084,8 @@
         name === 'playlist' && a.dataset.route === 'playlists');
     });
     if (!dialog.hidden) { dialog.hidden = true; focusBefore = null; }
+    stopLyricsLoop();
+    document.body.classList.remove('karaoke');
     if (name === 'artist') artistScreen(decodeURIComponent(parts[1] || ''));
     else if (name === 'playlists') playlistsScreen();
     else if (name === 'playlist') playlistScreen(decodeURIComponent(parts[1] || ''));
@@ -754,6 +1094,8 @@
     else if (name === 'genres') genresScreen();
     else if (name === 'genre') genreScreen(decodeURIComponent(parts[1] || ''));
     else if (name === 'now-playing') nowPlayingScreen();
+    else if (name === 'lyrics') lyricsScreen();
+    else if (name === 'karaoke') karaokeScreen();
     else artistsScreen();
   }
   window.addEventListener('hashchange', function (ev) {
@@ -761,6 +1103,7 @@
     var before = ev.oldURL.indexOf('#') >= 0 ? ev.oldURL.slice(ev.oldURL.indexOf('#')) : '';
     var cur = document.activeElement;
     memory[before] = { k: cur && cur.dataset ? cur.dataset.k : null, y: window.scrollY };
+    trackTrail();
     route();
   });
 
@@ -835,7 +1178,33 @@
     showCurrent();
   }
 
-  function next() { if (pos + 1 < queue.length) playAt(pos + 1); }
+  function next() {
+    if (pos + 1 < queue.length) playAt(pos + 1);
+    else nextAlbum();
+  }
+
+  // When the queue runs out, keep the music going with the artist's next album (by year;
+  // after the last one, back to the first).
+  var findingAlbum = false;
+  function nextAlbum() {
+    var c = queue[queue.length - 1];
+    if (!c || !c.albumId || findingAlbum) return;
+    findingAlbum = true;
+    api('getAlbum', { id: c.albumId }).then(function (r) {
+      return api('getArtist', { id: r.album.artistId });
+    }).then(function (r) {
+      var albums = ((r.artist && r.artist.album) || []).slice().sort(function (a, b) {
+        return (a.year || 0) - (b.year || 0) || String(a.name).localeCompare(String(b.name));
+      });
+      var i = albums.map(function (a) { return a.id; }).indexOf(c.albumId);
+      var n = albums[(i + 1) % albums.length];
+      return n && api('getAlbum', { id: n.id });
+    }).then(function (r) {
+      findingAlbum = false;
+      var songs = (r && r.album && r.album.song) || [];
+      if (songs.length) play(songs, 0);
+    }).catch(function () { findingAlbum = false; });
+  }
   function prev() {
     if (audio.currentTime > 5 || pos <= 0) audio.currentTime = 0;
     else playAt(pos - 1);
@@ -856,11 +1225,14 @@
     $('#pl-title').textContent = c.title;
     $('#pl-artist').textContent = c.artist + (c.album ? ' — ' + c.album : '');
     document.title = c.title + ' · ' + c.artist;
+    tellAppTrack(c);
     markCurrent();
     if (location.hash === '#/now-playing' && $('#np-title') && $('#np-title').textContent !== c.title) {
       remember();
       nowPlayingScreen();
     }
+    var song = view.querySelector('#lyrics, .karaoke-view');
+    if (song && song.dataset.song !== c.id) { remember(); route(); }
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: c.title, artist: c.artist, album: c.album,
@@ -879,11 +1251,50 @@
   }
 
   // The Android app keeps the screen on (no screensaver) only while music is playing.
+  // It also mirrors the player in Android's media session, so the Assistant and the system see Navitune.
   function tellApp() { if (tvApp && tvApp.setPlaying) tvApp.setPlaying(!audio.paused && !audio.ended); }
+  function tellAppTrack(c) {
+    if (tvApp && tvApp.setTrack) tvApp.setTrack(c.title || '', c.artist || '', c.album || '', Math.round((c.duration || 0) * 1000));
+  }
+
+  // Commands from Android's media session (Assistant, system media controls).
+  window.mediaControl = function (action) {
+    if (action === 'play') { if (audio.src) audio.play().catch(function () {}); }
+    else if (action === 'pause') audio.pause();
+    else if (action === 'next') next();
+    else if (action === 'previous') prev();
+  };
+
+  // "Play <something>" from the Assistant: an album or artist with that name, otherwise the songs found.
+  window.playFromSearch = function (query) {
+    query = String(query || '').trim();
+    if (!session) return;
+    if (!query) { window.mediaControl('play'); return; }
+    toast('🎤 ' + query);
+    Promise.all([api('search3', { query: query, artistCount: 10, albumCount: 10, songCount: 100 }), allArtists()]).then(function (rs) {
+      var s = rs[0].searchResult3 || {};
+      var ar = s.artist || [], al = s.album || [], so = s.song || [];
+      var qn = plain(query);
+      var same = function (x) { return plain(x.name) === qn; };
+      var artist = ar.filter(same)[0], album = al.filter(same)[0];
+      if (!artist && !album) artist = ar[0] || (!al.length && !so.length ? similarArtists(query, rs[1])[0] : null);
+      if (!artist && !album) album = al[0];
+      if (album && !artist) {
+        location.hash = '#/album/' + encodeURIComponent(album.id);
+        return api('getAlbum', { id: album.id }).then(function (r) { play(r.album.song || [], 0); });
+      }
+      if (artist) {
+        location.hash = '#/artist/' + encodeURIComponent(artist.id);
+        return api('getArtist', { id: artist.id }).then(function (r) { return playAlbums(r.artist.album || [], true); });
+      }
+      if (so.length) { play(so, 0); return; }
+      toast(T.noResults);
+    }).catch(function (e) { toast(T.loadFailed + e.message); });
+  };
 
   audio.addEventListener('ended', function () { next(); tellApp(); });
-  audio.addEventListener('play', function () { $('#pl-toggle').textContent = '⏸'; tellApp(); });
-  audio.addEventListener('pause', function () { $('#pl-toggle').textContent = '▶'; tellApp(); });
+  audio.addEventListener('play', function () { $('#pl-toggle').textContent = '⏸'; if ($('#k-toggle')) $('#k-toggle').textContent = '⏸'; tellApp(); });
+  audio.addEventListener('pause', function () { $('#pl-toggle').textContent = '▶'; if ($('#k-toggle')) $('#k-toggle').textContent = '▶'; tellApp(); });
   audio.addEventListener('timeupdate', function () {
     var d = audio.duration || (queue[pos] && queue[pos].duration) || 0;
     $('#pl-time').textContent = dur(audio.currentTime);
@@ -905,6 +1316,7 @@
     var c = queue[pos];
     if (c) addTo([c], T.quote(c.title), false);
   });
+  $('#pl-lyrics').addEventListener('click', function () { location.hash = '#/lyrics'; });
   $('#pl-seek').addEventListener('blur', function () { this.classList.remove('seeking'); });
   $('#pl-seek').addEventListener('click', function (ev) {
     var b = this.querySelector('.bar').getBoundingClientRect();

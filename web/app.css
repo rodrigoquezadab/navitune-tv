@@ -99,6 +99,7 @@ button, .button { cursor: pointer; }
 .carousel.compact .card { padding: 0.35rem; }
 .carousel.compact .card .name { -webkit-line-clamp: 1; font-size: 0.9em; }
 .view-title.tight h1 { font-size: 1.4rem; margin: 0; }
+.view-title .current { flex: 1; min-width: 0; font-size: 1.3rem; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .letters.tight { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0.2rem; padding: 0.2rem; margin: 0.2rem -0.2rem 0; }
 .letters.tight::-webkit-scrollbar { display: none; }
 .letters.tight .letter { min-width: 1.8rem; padding: 0.2rem 0.35rem; font-size: 0.85em; flex: none; }
@@ -247,6 +248,43 @@ body.with-player #side {
 }
 #to-controls:focus { background: var(--panel-2); color: var(--accent); }
 .side-text { writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.08em; font-size: 0.9rem; }
+
+/* Lyrics: the line being sung is highlighted and kept in the middle */
+.lyrics { position: relative; overflow-y: auto; overflow-x: hidden; margin-top: 1rem; padding: 0 0.5rem; border-radius: var(--radius); scroll-behavior: smooth; }
+.lyrics .ly { margin: 0.35rem 0; font-size: 1.5rem; color: var(--muted); transition: color 0.2s, transform 0.2s; transform-origin: left center; }
+.lyrics .ly.now { color: var(--text); font-weight: 700; transform: scale(1.06); }
+.lyrics[tabindex="0"] .ly { color: var(--text); }
+
+/* Karaoke: full screen, without the menu, the player or the side column */
+body.karaoke { padding: 0; }
+body.karaoke #header, body.karaoke #player, body.karaoke #side { display: none !important; }
+.karaoke-view {
+  min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between;
+  padding: 1.2rem 4vw 1.2rem; text-align: center;
+  background: radial-gradient(ellipse at center, #1c2433 0%, var(--bg) 75%);
+}
+.k-song { margin: 0; color: var(--muted); font-size: 1.1rem; }
+.k-lines { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 0.6rem; }
+.k-lines p { margin: 0; }
+.k-prev { color: #5d6678; font-size: min(4vw, 1.8rem); min-height: 1.3em; }
+.k-now { font-size: min(7vw, 3.6rem); font-weight: 800; line-height: 1.2; min-height: 1.2em; }
+.k-next { color: var(--muted); font-size: min(4.6vw, 2.2rem); min-height: 1.3em; }
+.k-next2 { color: #5d6678; font-size: min(4vw, 1.8rem); min-height: 1.3em; }
+/* Each word fills with the accent colour as it is sung (--p goes from 0% to 100%) */
+.k-now .w {
+  background: linear-gradient(to right, var(--accent) var(--p, 0%), var(--text) var(--p, 0%));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  white-space: pre-wrap;
+}
+.k-wait { color: var(--muted); font-weight: 600; }
+.karaoke-view.k-gap .k-next { color: var(--text); }
+.k-count { color: var(--accent); font-weight: 800; font-size: 1.4em; }
+.k-bar { height: 0.3rem; background: var(--panel-2); border-radius: 1rem; overflow: hidden; margin: 0.8rem 0; }
+.k-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+.k-actions { justify-content: center; margin-top: 0; }
+.k-actions button { background: var(--panel-2); color: var(--text); }
+#k-toggle { background: var(--accent); color: #0b1a24; min-width: 4rem; }
+#k-voice[aria-pressed="true"] { background: var(--playing); color: #0b1a24; }
 
 /* Phone */
 @media (max-width: 700px) {
