@@ -1,16 +1,25 @@
 package io.github.rodrigoquezadab.navitunetv;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.app.SearchManager;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -42,6 +51,10 @@ public class MainActivity extends Activity {
     private WebView web;
     private SharedPreferences prefs;
     private boolean onSetup;
+    private SpeechRecognizer recognizer;
+    private MediaSession media;
+    private boolean playing;
+    private String pendingSearch;   // "play X" that arrived before the web app was ready
     private final boolean spanish = "es".equals(Locale.getDefault().getLanguage());
 
     @Override
@@ -67,7 +80,23 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) showOffline();
             }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (pendingSearch != null && !onSetup) {
+                    final String q = pendingSearch;
+                    pendingSearch = null;
+                    web.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            playFromSearch(q);
+                        }
+                    }, 1500);
+                }
+            }
         });
+        setUpMediaSession();
+        handleIntent(getIntent());
         setContentView(web);
         web.requestFocus(View.FOCUS_DOWN);
         String server = prefs.getString(KEY_SERVER, null);
@@ -94,6 +123,68 @@ public class MainActivity extends Activity {
         + "<script>document.addEventListener('keydown',function(e){var l=[].slice.call(document.querySelectorAll('input,button'));"
         + "var i=l.indexOf(document.activeElement);if(e.key==='ArrowDown'&&i<l.length-1){l[i+1].focus();e.preventDefault()}"
         + "else if(e.key==='ArrowUp'&&i>0){l[i-1].focus();e.preventDefault()}});</script>";
+
+    // ---------- Media session: lets the Assistant and the system control Navitune ----------
+
+    private void setUpMediaSession() {
+        media = new MediaSession(this, "Navitune TV");
+        media.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        media.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { js("window.mediaControl && window.mediaControl('play')"); }
+            @Override public void onPause() { js("window.mediaControl && window.mediaControl('pause')"); }
+            @Override public void onStop() { js("window.mediaControl && window.mediaControl('pause')"); }
+            @Override public void onSkipToNext() { js("window.mediaControl && window.mediaControl('next')"); }
+            @Override public void onSkipToPrevious() { js("window.mediaControl && window.mediaControl('previous')"); }
+            @Override public void onPlayFromSearch(String query, Bundle extras) {
+                Log.i("Navitune", "assistant play from search: " + query);
+                playFromSearch(query);
+            }
+        });
+        updateMediaState();
+        media.setActive(true);
+    }
+
+    private void updateMediaState() {
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+            | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            | PlaybackState.ACTION_PLAY_FROM_SEARCH;
+        media.setPlaybackState(new PlaybackState.Builder()
+            .setActions(actions)
+            .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+            .build());
+    }
+
+    private void js(final String code) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                web.evaluateJavascript(code, null);
+            }
+        });
+    }
+
+    private void playFromSearch(String query) {
+        js("window.playFromSearch && window.playFromSearch(" + JSONObject.quote(query == null ? "" : query) + ")");
+    }
+
+    /** "Play X on Navitune TV" from the Assistant can also arrive as an intent. */
+    private void handleIntent(Intent i) {
+        if (i == null || !"android.media.action.MEDIA_PLAY_FROM_SEARCH".equals(i.getAction())) return;
+        String q = i.getStringExtra(SearchManager.QUERY);
+        Log.i("Navitune", "assistant intent play from search: " + q);
+        pendingSearch = q == null ? "" : q;
+        if (web.getUrl() != null && !onSetup && web.getProgress() == 100) {
+            pendingSearch = null;
+            playFromSearch(q);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        handleIntent(i);
+    }
 
     /** First launch (or "Change server"): asks for the address of the Navitune TV web app. */
     private void showSetup() {
@@ -162,7 +253,7 @@ public class MainActivity extends Activity {
         /** True when the TV has a speech recognizer (on Android TV, the same one as the remote's mic). */
         @JavascriptInterface
         public boolean canVoiceSearch() {
-            return voiceIntent() != null;
+            return SpeechRecognizer.isRecognitionAvailable(MainActivity.this) || voiceIntent() != null;
         }
 
         /** Opens the system voice input; the text (or null) goes back to window.onVoiceResult(text). */
@@ -176,14 +267,32 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Keeps the screen on (no screensaver) only while music is playing. */
+        /** Keeps the screen on (no screensaver) only while music is playing, and updates the media session. */
         @JavascriptInterface
-        public void setPlaying(final boolean playing) {
+        public void setPlaying(final boolean now) {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (playing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    playing = now;
+                    if (now) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    updateMediaState();
+                }
+            });
+        }
+
+        /** Current song, shown by the system (and known to the Assistant). */
+        @JavascriptInterface
+        public void setTrack(final String title, final String artist, final String album, final long durationMs) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    media.setMetadata(new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+                        .build());
                 }
             });
         }
@@ -220,8 +329,12 @@ public class MainActivity extends Activity {
         if (request != VOICE_REQUEST) return;
         // Always answer (null when nothing was recognized) so the web app can resume the music.
         ArrayList<String> heard = result == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
-        final String text = heard == null || heard.isEmpty() ? "null" : JSONObject.quote(heard.get(0));
-        // Deliver it once this activity is back in front, so the WebView is running again.
+        deliverVoice(heard == null || heard.isEmpty() ? null : heard.get(0));
+    }
+
+    /** Sends the recognized text (or null) to the web app, once this activity is in front again. */
+    private void deliverVoice(String heard) {
+        final String text = heard == null ? "null" : JSONObject.quote(heard);
         web.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -238,14 +351,74 @@ public class MainActivity extends Activity {
 
     /** Starts voice search inside the app (the 🎤 button, or the remote's search/mic key). */
     private void startVoiceSearch() {
-        Intent i = voiceIntent();
-        if (i == null) return;
         web.evaluateJavascript("window.beforeVoice && window.beforeVoice()", null);
+        // Preferred: the TV's recognition service, right here (on Android TV it uses the remote's mic).
+        // The system voice screen is only a fallback: on some Google TV devices it never returns the text.
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, VOICE_REQUEST);
+                return;
+            }
+            listen();
+            return;
+        }
+        voiceScreen();
+    }
+
+    private void voiceScreen() {
+        Intent i = voiceIntent();
+        if (i == null) { deliverVoice(null); return; }
         try {
             startActivityForResult(i, VOICE_REQUEST);
         } catch (ActivityNotFoundException e) {
-            // no recognizer after all: nothing to do
+            deliverVoice(null);
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != VOICE_REQUEST) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) listen();
+        else voiceScreen();
+    }
+
+    private void listen() {
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) {
+                    web.evaluateJavascript("window.onVoiceListening && window.onVoiceListening()", null);
+                }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float rms) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onError(int error) {
+                    Log.i("Navitune", "voice error " + error);
+                    deliverVoice(null);
+                }
+                @Override public void onResults(Bundle b) {
+                    ArrayList<String> heard = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    Log.i("Navitune", "voice results " + heard);
+                    deliverVoice(heard == null || heard.isEmpty() ? null : heard.get(0));
+                }
+                @Override public void onPartialResults(Bundle b) {
+                    ArrayList<String> heard = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (heard != null && !heard.isEmpty()) {
+                        web.evaluateJavascript("window.onVoicePartial && window.onVoicePartial(" + JSONObject.quote(heard.get(0)) + ")", null);
+                    }
+                }
+                @Override public void onEvent(int type, Bundle b) { }
+            });
+        }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        Log.i("Navitune", "voice listen");
+        recognizer.startListening(i);
     }
 
     /** The search key when nobody handled it: search inside the app instead of the system search. */
@@ -296,6 +469,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (recognizer != null) recognizer.destroy();
+        if (media != null) media.release();
         web.destroy();
         super.onDestroy();
     }
